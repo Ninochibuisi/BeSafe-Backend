@@ -1,22 +1,13 @@
-fastapi==0.104.1
-uvicorn[standard]==0.24.0
-stripe==7.8.0
-python-multipart==0.0.6
-reportlab==4.0.7
-matplotlib==3.8.2
-python-jose[cryptography]==3.3.0
-passlib[bcrypt]==1.7.4
-sqlalchemy==2.0.23
-alembic==1.12.1
-psycopg2-binary==2.9.9
-pydantic[email]==2.5.0
-httpx==0.25.2
-python-dotenv==1.0.0
-sse-starlette==1.6.5
-sentry-sdk[fastapi]==1.38.0
-openai==1.3.7
-jinja2==3.1.2
-aiofiles==23.2.1
-supabase==2.3.4
-postgrest==0.13.2
-gunicorn==21.2.0
+#!/usr/bin/env bash
+set -o errexit
+
+# Set cargo paths so Rust can install in a writable directory
+export CARGO_HOME=$HOME/.cargo
+export RUSTUP_HOME=$HOME/.rustup
+
+# Install Rust and Cargo
+apt-get update && apt-get install -y cargo rustc
+
+# Install maturin and your Python dependencies
+pip install maturin
+pip install -r requirements.txt
