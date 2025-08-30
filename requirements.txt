@@ -1,22 +1,33 @@
-fastapi==0.104.1
-uvicorn[standard]==0.24.0
-stripe==7.8.0
-python-multipart==0.0.6
-reportlab==4.0.7
-matplotlib==3.8.2
+# Core framework
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+gunicorn==23.0.0
+
+# Database & ORM
+sqlalchemy==2.0.36
+alembic==1.13.2
+psycopg2-binary==2.9.9
+
+# Security & Auth
 python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
-sqlalchemy==2.0.23
-alembic==1.12.1
-psycopg2-binary==2.9.9
-pydantic[email]==2.5.0
-httpx==0.25.2
-python-dotenv==1.0.0
-sse-starlette==1.6.5
-sentry-sdk[fastapi]==1.38.0
-openai==1.3.7
-jinja2==3.1.2
-aiofiles==23.2.1
-supabase==2.3.4
-postgrest==0.13.2
-gunicorn==21.2.0
+pydantic[email]==2.9.2   # Pydantic v2 series (email extra is correct)
+python-multipart==0.0.9
+
+# Background & HTTP
+httpx==0.27.2
+aiofiles==24.1.0
+sse-starlette==2.1.3
+
+# Integrations
+stripe==10.4.0
+supabase==2.5.0
+postgrest==0.16.2
+openai==1.46.0
+sentry-sdk[fastapi]==2.17.0
+
+# Utils
+python-dotenv==1.0.1
+jinja2==3.1.4
+reportlab==4.2.5
+matplotlib==3.9.2

@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 set -o errexit
 
-# Set cargo paths so Rust can install in a writable directory
+# Writable directories for cargo/rustup
 export CARGO_HOME=$HOME/.cargo
 export RUSTUP_HOME=$HOME/.rustup
+export PATH="$CARGO_HOME/bin:$PATH"
 
-# Install Rust and Cargo
-apt-get update && apt-get install -y cargo rustc
+# Install Rust
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+rustup default stable
 
-# Install maturin and your Python dependencies
-pip install maturin
+# Upgrade pip and install Python deps
+pip install --upgrade pip setuptools wheel
 pip install -r requirements.txt
