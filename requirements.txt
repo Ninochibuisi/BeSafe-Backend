@@ -9,7 +9,8 @@ passlib[bcrypt]==1.7.4
 sqlalchemy==2.0.23
 alembic==1.12.1
 psycopg2-binary==2.9.9
-pydantic[email]==2.6.4  # ← THIS IS THE FIX
+pydantic[email]==2.7.0  # Updated to avoid Rust compilation issues
+pydantic-core==2.18.1   # Explicitly pin to match pydantic 2.7.0
 httpx==0.25.2
 python-dotenv==1.0.0
 sse-starlette==1.6.5
