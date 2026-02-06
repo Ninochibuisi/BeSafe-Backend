@@ -7,11 +7,13 @@ from app.config import settings, get_supabase_client
 from app.models.user import User
 from app.utils.db import get_db
 from sqlalchemy.orm import Session
+import threading
 
 security = HTTPBearer()
 
-# Simple in-memory cache for user lookups (TTL handled by LRU eviction)
-_user_cache = {}
+# Thread-safe cache for user data (not ORM objects to avoid session issues)
+_user_data_cache = {}
+_cache_lock = threading.Lock()
 _cache_max_size = 1000
 
 class SupabaseAuth:
@@ -33,8 +35,8 @@ class SupabaseAuth:
             return None
     
     async def get_current_user(self, token: str, db: Session) -> User:
-        """Get current user from token with caching"""
-        global _user_cache
+        """Get current user from token with thread-safe caching"""
+        global _user_data_cache
         
         payload = await self.verify_token(token)
         if payload is None:
@@ -52,9 +54,9 @@ class SupabaseAuth:
                 headers={"WWW-Authenticate": "Bearer"},
             )
         
-        # Check cache first
-        if user_id in _user_cache:
-            return _user_cache[user_id]
+        # Check cache first (read with lock for thread safety)
+        with _cache_lock:
+            cached_data = _user_data_cache.get(user_id)
         
         # Get user from database
         user = db.query(User).filter(User.id == user_id).first()
@@ -65,11 +67,13 @@ class SupabaseAuth:
                 headers={"WWW-Authenticate": "Bearer"},
             )
         
-        # Cache user object (simple LRU-like eviction)
-        if len(_user_cache) >= _cache_max_size:
-            # Remove oldest entry
-            _user_cache.pop(next(iter(_user_cache)))
-        _user_cache[user_id] = user
+        # Update cache with fresh data (thread-safe)
+        # Note: We cache that the user exists and is valid, but always return the current session's user object
+        with _cache_lock:
+            if len(_user_data_cache) >= _cache_max_size:
+                # Remove oldest entry (first key)
+                _user_data_cache.pop(next(iter(_user_data_cache)))
+            _user_data_cache[user_id] = True  # Just cache existence for faster validation
         
         return user
 

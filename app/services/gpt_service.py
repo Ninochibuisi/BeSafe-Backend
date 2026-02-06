@@ -2,6 +2,7 @@ import os
 import json
 import httpx
 import asyncio
+import threading
 from typing import List, Dict, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import select, desc
@@ -11,8 +12,9 @@ from app.config import settings
 from app.utils.db import get_db
 import uuid
 
-# Global cache for system prompt
+# Thread-safe global cache for system prompt
 _system_prompt_cache = None
+_prompt_lock = threading.Lock()
 
 class GPTService:
     def __init__(self):
@@ -22,45 +24,51 @@ class GPTService:
         self.model = settings.OPENAI_MODEL
         self.max_tokens = settings.MAX_TOKENS_PER_RESPONSE
         
-        # Load AI guidelines once and cache
+        # Load AI guidelines once and cache (thread-safe)
         self.system_prompt = self._load_system_prompt()
     
     def _load_system_prompt(self) -> str:
-        """Load system prompt from AI_GUIDELINES.md with caching"""
+        """Load system prompt from AI_GUIDELINES.md with thread-safe caching"""
         global _system_prompt_cache
         
         # Return cached prompt if available
         if _system_prompt_cache is not None:
             return _system_prompt_cache
         
-        try:
-            guidelines_path = os.path.join(os.path.dirname(__file__), "../../AI_GUIDELINES.md")
-            with open(guidelines_path, 'r', encoding='utf-8') as f:
-                content = f.read()
+        # Thread-safe loading
+        with _prompt_lock:
+            # Double-check after acquiring lock
+            if _system_prompt_cache is not None:
+                return _system_prompt_cache
+            
+            try:
+                guidelines_path = os.path.join(os.path.dirname(__file__), "../../AI_GUIDELINES.md")
+                with open(guidelines_path, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                    
+                # Extract system prompt section
+                lines = content.split('\n')
+                system_prompt_lines = []
+                in_system_prompt = False
                 
-            # Extract system prompt section
-            lines = content.split('\n')
-            system_prompt_lines = []
-            in_system_prompt = False
-            
-            for line in lines:
-                if line.startswith("## SYSTEM_PROMPT"):
-                    in_system_prompt = True
-                    continue
-                elif line.startswith("## ") and in_system_prompt:
-                    break
-                elif in_system_prompt and line.strip():
-                    system_prompt_lines.append(line)
-            
-            _system_prompt_cache = '\n'.join(system_prompt_lines)
-            return _system_prompt_cache
-        except Exception as e:
-            # Fallback system prompt
-            fallback = """You are BeSafe Assistant — a supportive, empathetic, and non-judgmental mental health companion. 
-            Provide emotional support, active listening, and gentle guidance. Keep responses concise (2-4 sentences).
-            If user expresses danger or suicidal thoughts, immediately provide crisis resources and encourage professional help."""
-            _system_prompt_cache = fallback
-            return fallback
+                for line in lines:
+                    if line.startswith("## SYSTEM_PROMPT"):
+                        in_system_prompt = True
+                        continue
+                    elif line.startswith("## ") and in_system_prompt:
+                        break
+                    elif in_system_prompt and line.strip():
+                        system_prompt_lines.append(line)
+                
+                _system_prompt_cache = '\n'.join(system_prompt_lines)
+                return _system_prompt_cache
+            except Exception as e:
+                # Fallback system prompt
+                fallback = """You are BeSafe Assistant — a supportive, empathetic, and non-judgmental mental health companion. 
+                Provide emotional support, active listening, and gentle guidance. Keep responses concise (2-4 sentences).
+                If user expresses danger or suicidal thoughts, immediately provide crisis resources and encourage professional help."""
+                _system_prompt_cache = fallback
+                return fallback
     
     async def moderate_text(self, text: str) -> Dict:
         """Check text content using OpenAI moderation API"""
@@ -182,14 +190,13 @@ class GPTService:
                 if not conversation:
                     return {"error": "Conversation not found"}
             
-            # 3. Store user message
+            # 3. Store user message (will be committed with other changes)
             user_message = Message(
                 conversation_id=conversation_id,
                 role="user",
                 content=user_text
             )
             db.add(user_message)
-            # Defer commit until after AI response
             
             # 4. Build context for AI
             context_messages = self._get_conversation_context(db, conversation_id)
@@ -222,7 +229,7 @@ class GPTService:
                 title = user_text[:50] + "..." if len(user_text) > 50 else user_text
                 conversation.title = title
             
-            # Single commit for all changes
+            # Batch commit: user message, assistant message, and conversation title update
             db.commit()
             
             return {

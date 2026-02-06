@@ -1,6 +1,7 @@
 import os
 from dotenv import load_dotenv
 from supabase import create_client, Client
+import threading
 
 load_dotenv()
 
@@ -52,24 +53,31 @@ class Settings:
 
 settings = Settings()
 
-# Singleton Supabase clients for better performance
+# Thread-safe singleton Supabase clients for better performance
 _supabase_client: Client = None
 _supabase_admin_client: Client = None
+_client_lock = threading.Lock()
 
-# Initialize Supabase client (singleton pattern)
+# Initialize Supabase client (thread-safe singleton pattern)
 def get_supabase_client() -> Client:
     global _supabase_client
     if _supabase_client is None:
-        if not settings.SUPABASE_URL or not settings.SUPABASE_ANON_KEY:
-            raise ValueError("Supabase URL and Anon Key must be set")
-        _supabase_client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY)
+        with _client_lock:
+            # Double-check after acquiring lock
+            if _supabase_client is None:
+                if not settings.SUPABASE_URL or not settings.SUPABASE_ANON_KEY:
+                    raise ValueError("Supabase URL and Anon Key must be set")
+                _supabase_client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY)
     return _supabase_client
 
-# Initialize Supabase admin client (singleton pattern)
+# Initialize Supabase admin client (thread-safe singleton pattern)
 def get_supabase_admin_client() -> Client:
     global _supabase_admin_client
     if _supabase_admin_client is None:
-        if not settings.SUPABASE_URL or not settings.SUPABASE_SERVICE_ROLE_KEY:
-            raise ValueError("Supabase URL and Service Role Key must be set")
-        _supabase_admin_client = create_client(settings.SUPABASE_URL, settings.SUPABASE_SERVICE_ROLE_KEY)
+        with _client_lock:
+            # Double-check after acquiring lock
+            if _supabase_admin_client is None:
+                if not settings.SUPABASE_URL or not settings.SUPABASE_SERVICE_ROLE_KEY:
+                    raise ValueError("Supabase URL and Service Role Key must be set")
+                _supabase_admin_client = create_client(settings.SUPABASE_URL, settings.SUPABASE_SERVICE_ROLE_KEY)
     return _supabase_admin_client
