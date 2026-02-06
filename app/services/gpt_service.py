@@ -71,7 +71,8 @@ class GPTService:
             }
             payload = {"input": text}
             
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            # Reduced timeout for faster failure
+            async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.post(self.moderation_url, json=payload, headers=headers)
                 response.raise_for_status()
                 result = response.json()
@@ -101,13 +102,15 @@ class GPTService:
             "frequency_penalty": 0.1
         }
         
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        # Optimized timeout for chat completions
+        async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(self.openai_url, json=payload, headers=headers)
             response.raise_for_status()
             return response.json()
     
     def _get_conversation_context(self, db: Session, conversation_id: uuid.UUID, limit: int = 10) -> List[Dict]:
-        """Retrieve recent conversation messages for context"""
+        """Retrieve recent conversation messages for context (optimized)"""
+        # Optimized query with limit to reduce data transfer
         messages = db.query(Message).filter(
             Message.conversation_id == conversation_id
         ).order_by(desc(Message.created_at)).limit(limit).all()
@@ -115,12 +118,8 @@ class GPTService:
         # Reverse to get chronological order
         messages = list(reversed(messages))
         
-        context = []
-        for msg in messages:
-            context.append({
-                "role": msg.role,
-                "content": msg.content
-            })
+        # Build context efficiently
+        context = [{"role": msg.role, "content": msg.content} for msg in messages]
         
         return context
     
@@ -190,7 +189,7 @@ class GPTService:
                 content=user_text
             )
             db.add(user_message)
-            db.commit()
+            # Defer commit until after AI response
             
             # 4. Build context for AI
             context_messages = self._get_conversation_context(db, conversation_id)
@@ -216,14 +215,15 @@ class GPTService:
                 metadata={"usage": usage, "model": self.model}
             )
             db.add(assistant_message)
-            db.commit()
             
             # 7. Update conversation title if it's the first exchange
             if not conversation.title or conversation.title == "New Conversation":
                 # Generate a brief title from the user's first message
                 title = user_text[:50] + "..." if len(user_text) > 50 else user_text
                 conversation.title = title
-                db.commit()
+            
+            # Single commit for all changes
+            db.commit()
             
             return {
                 "conversation_id": conversation_id,
