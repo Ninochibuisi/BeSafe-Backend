@@ -2,6 +2,7 @@ import os
 import json
 import httpx
 import asyncio
+import threading
 from typing import List, Dict, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import select, desc
@@ -11,6 +12,10 @@ from app.config import settings
 from app.utils.db import get_db
 import uuid
 
+# Thread-safe global cache for system prompt
+_system_prompt_cache = None
+_prompt_lock = threading.Lock()
+
 class GPTService:
     def __init__(self):
         self.openai_key = settings.OPENAI_API_KEY
@@ -19,36 +24,51 @@ class GPTService:
         self.model = settings.OPENAI_MODEL
         self.max_tokens = settings.MAX_TOKENS_PER_RESPONSE
         
-        # Load AI guidelines
+        # Load AI guidelines once and cache (thread-safe)
         self.system_prompt = self._load_system_prompt()
     
     def _load_system_prompt(self) -> str:
-        """Load system prompt from AI_GUIDELINES.md"""
-        try:
-            guidelines_path = os.path.join(os.path.dirname(__file__), "../../AI_GUIDELINES.md")
-            with open(guidelines_path, 'r', encoding='utf-8') as f:
-                content = f.read()
+        """Load system prompt from AI_GUIDELINES.md with thread-safe caching"""
+        global _system_prompt_cache
+        
+        # Return cached prompt if available
+        if _system_prompt_cache is not None:
+            return _system_prompt_cache
+        
+        # Thread-safe loading
+        with _prompt_lock:
+            # Double-check after acquiring lock
+            if _system_prompt_cache is not None:
+                return _system_prompt_cache
+            
+            try:
+                guidelines_path = os.path.join(os.path.dirname(__file__), "../../AI_GUIDELINES.md")
+                with open(guidelines_path, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                    
+                # Extract system prompt section
+                lines = content.split('\n')
+                system_prompt_lines = []
+                in_system_prompt = False
                 
-            # Extract system prompt section
-            lines = content.split('\n')
-            system_prompt_lines = []
-            in_system_prompt = False
-            
-            for line in lines:
-                if line.startswith("## SYSTEM_PROMPT"):
-                    in_system_prompt = True
-                    continue
-                elif line.startswith("## ") and in_system_prompt:
-                    break
-                elif in_system_prompt and line.strip():
-                    system_prompt_lines.append(line)
-            
-            return '\n'.join(system_prompt_lines)
-        except Exception as e:
-            # Fallback system prompt
-            return """You are BeSafe Assistant — a supportive, empathetic, and non-judgmental mental health companion. 
-            Provide emotional support, active listening, and gentle guidance. Keep responses concise (2-4 sentences).
-            If user expresses danger or suicidal thoughts, immediately provide crisis resources and encourage professional help."""
+                for line in lines:
+                    if line.startswith("## SYSTEM_PROMPT"):
+                        in_system_prompt = True
+                        continue
+                    elif line.startswith("## ") and in_system_prompt:
+                        break
+                    elif in_system_prompt and line.strip():
+                        system_prompt_lines.append(line)
+                
+                _system_prompt_cache = '\n'.join(system_prompt_lines)
+                return _system_prompt_cache
+            except Exception as e:
+                # Fallback system prompt
+                fallback = """You are BeSafe Assistant — a supportive, empathetic, and non-judgmental mental health companion. 
+                Provide emotional support, active listening, and gentle guidance. Keep responses concise (2-4 sentences).
+                If user expresses danger or suicidal thoughts, immediately provide crisis resources and encourage professional help."""
+                _system_prompt_cache = fallback
+                return fallback
     
     async def moderate_text(self, text: str) -> Dict:
         """Check text content using OpenAI moderation API"""
@@ -59,7 +79,8 @@ class GPTService:
             }
             payload = {"input": text}
             
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            # Reduced timeout for faster failure
+            async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.post(self.moderation_url, json=payload, headers=headers)
                 response.raise_for_status()
                 result = response.json()
@@ -89,13 +110,15 @@ class GPTService:
             "frequency_penalty": 0.1
         }
         
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        # Optimized timeout for chat completions
+        async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(self.openai_url, json=payload, headers=headers)
             response.raise_for_status()
             return response.json()
     
     def _get_conversation_context(self, db: Session, conversation_id: uuid.UUID, limit: int = 10) -> List[Dict]:
-        """Retrieve recent conversation messages for context"""
+        """Retrieve recent conversation messages for context (optimized)"""
+        # Optimized query with limit to reduce data transfer
         messages = db.query(Message).filter(
             Message.conversation_id == conversation_id
         ).order_by(desc(Message.created_at)).limit(limit).all()
@@ -103,12 +126,8 @@ class GPTService:
         # Reverse to get chronological order
         messages = list(reversed(messages))
         
-        context = []
-        for msg in messages:
-            context.append({
-                "role": msg.role,
-                "content": msg.content
-            })
+        # Build context efficiently
+        context = [{"role": msg.role, "content": msg.content} for msg in messages]
         
         return context
     
@@ -171,14 +190,13 @@ class GPTService:
                 if not conversation:
                     return {"error": "Conversation not found"}
             
-            # 3. Store user message
+            # 3. Store user message (will be committed with other changes)
             user_message = Message(
                 conversation_id=conversation_id,
                 role="user",
                 content=user_text
             )
             db.add(user_message)
-            db.commit()
             
             # 4. Build context for AI
             context_messages = self._get_conversation_context(db, conversation_id)
@@ -204,14 +222,15 @@ class GPTService:
                 metadata={"usage": usage, "model": self.model}
             )
             db.add(assistant_message)
-            db.commit()
             
             # 7. Update conversation title if it's the first exchange
             if not conversation.title or conversation.title == "New Conversation":
                 # Generate a brief title from the user's first message
                 title = user_text[:50] + "..." if len(user_text) > 50 else user_text
                 conversation.title = title
-                db.commit()
+            
+            # Batch commit: user message, assistant message, and conversation title update
+            db.commit()
             
             return {
                 "conversation_id": conversation_id,
