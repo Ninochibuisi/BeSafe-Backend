@@ -52,14 +52,24 @@ class Settings:
 
 settings = Settings()
 
-# Initialize Supabase client
-def get_supabase_client() -> Client:
-    if not settings.SUPABASE_URL or not settings.SUPABASE_ANON_KEY:
-        raise ValueError("Supabase URL and Anon Key must be set")
-    return create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY)
+# Singleton Supabase clients for better performance
+_supabase_client: Client = None
+_supabase_admin_client: Client = None
 
-# Initialize Supabase admin client
+# Initialize Supabase client (singleton pattern)
+def get_supabase_client() -> Client:
+    global _supabase_client
+    if _supabase_client is None:
+        if not settings.SUPABASE_URL or not settings.SUPABASE_ANON_KEY:
+            raise ValueError("Supabase URL and Anon Key must be set")
+        _supabase_client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY)
+    return _supabase_client
+
+# Initialize Supabase admin client (singleton pattern)
 def get_supabase_admin_client() -> Client:
-    if not settings.SUPABASE_URL or not settings.SUPABASE_SERVICE_ROLE_KEY:
-        raise ValueError("Supabase URL and Service Role Key must be set")
-    return create_client(settings.SUPABASE_URL, settings.SUPABASE_SERVICE_ROLE_KEY)
+    global _supabase_admin_client
+    if _supabase_admin_client is None:
+        if not settings.SUPABASE_URL or not settings.SUPABASE_SERVICE_ROLE_KEY:
+            raise ValueError("Supabase URL and Service Role Key must be set")
+        _supabase_admin_client = create_client(settings.SUPABASE_URL, settings.SUPABASE_SERVICE_ROLE_KEY)
+    return _supabase_admin_client

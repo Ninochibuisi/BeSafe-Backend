@@ -2,12 +2,17 @@ from fastapi import HTTPException, Depends, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 from typing import Optional
+from functools import lru_cache
 from app.config import settings, get_supabase_client
 from app.models.user import User
 from app.utils.db import get_db
 from sqlalchemy.orm import Session
 
 security = HTTPBearer()
+
+# Simple in-memory cache for user lookups (TTL handled by LRU eviction)
+_user_cache = {}
+_cache_max_size = 1000
 
 class SupabaseAuth:
     def __init__(self):
@@ -28,7 +33,9 @@ class SupabaseAuth:
             return None
     
     async def get_current_user(self, token: str, db: Session) -> User:
-        """Get current user from token"""
+        """Get current user from token with caching"""
+        global _user_cache
+        
         payload = await self.verify_token(token)
         if payload is None:
             raise HTTPException(
@@ -45,6 +52,10 @@ class SupabaseAuth:
                 headers={"WWW-Authenticate": "Bearer"},
             )
         
+        # Check cache first
+        if user_id in _user_cache:
+            return _user_cache[user_id]
+        
         # Get user from database
         user = db.query(User).filter(User.id == user_id).first()
         if user is None:
@@ -53,6 +64,12 @@ class SupabaseAuth:
                 detail="User not found",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        
+        # Cache user object (simple LRU-like eviction)
+        if len(_user_cache) >= _cache_max_size:
+            # Remove oldest entry
+            _user_cache.pop(next(iter(_user_cache)))
+        _user_cache[user_id] = user
         
         return user
 

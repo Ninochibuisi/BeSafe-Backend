@@ -11,6 +11,9 @@ from app.config import settings
 from app.utils.db import get_db
 import uuid
 
+# Global cache for system prompt
+_system_prompt_cache = None
+
 class GPTService:
     def __init__(self):
         self.openai_key = settings.OPENAI_API_KEY
@@ -19,11 +22,17 @@ class GPTService:
         self.model = settings.OPENAI_MODEL
         self.max_tokens = settings.MAX_TOKENS_PER_RESPONSE
         
-        # Load AI guidelines
+        # Load AI guidelines once and cache
         self.system_prompt = self._load_system_prompt()
     
     def _load_system_prompt(self) -> str:
-        """Load system prompt from AI_GUIDELINES.md"""
+        """Load system prompt from AI_GUIDELINES.md with caching"""
+        global _system_prompt_cache
+        
+        # Return cached prompt if available
+        if _system_prompt_cache is not None:
+            return _system_prompt_cache
+        
         try:
             guidelines_path = os.path.join(os.path.dirname(__file__), "../../AI_GUIDELINES.md")
             with open(guidelines_path, 'r', encoding='utf-8') as f:
@@ -43,12 +52,15 @@ class GPTService:
                 elif in_system_prompt and line.strip():
                     system_prompt_lines.append(line)
             
-            return '\n'.join(system_prompt_lines)
+            _system_prompt_cache = '\n'.join(system_prompt_lines)
+            return _system_prompt_cache
         except Exception as e:
             # Fallback system prompt
-            return """You are BeSafe Assistant — a supportive, empathetic, and non-judgmental mental health companion. 
+            fallback = """You are BeSafe Assistant — a supportive, empathetic, and non-judgmental mental health companion. 
             Provide emotional support, active listening, and gentle guidance. Keep responses concise (2-4 sentences).
             If user expresses danger or suicidal thoughts, immediately provide crisis resources and encourage professional help."""
+            _system_prompt_cache = fallback
+            return fallback
     
     async def moderate_text(self, text: str) -> Dict:
         """Check text content using OpenAI moderation API"""

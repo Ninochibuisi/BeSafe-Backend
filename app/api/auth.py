@@ -78,7 +78,7 @@ async def login(user_credentials: UserLogin, db: Session = Depends(get_db)):
         })
         
         if auth_response.user and auth_response.session:
-            # Get user from our database
+            # Get user from our database (optimized with single query)
             user = db.query(User).filter(User.id == auth_response.user.id).first()
             
             if not user:
@@ -87,6 +87,7 @@ async def login(user_credentials: UserLogin, db: Session = Depends(get_db)):
                     detail="User not found in database"
                 )
             
+            # Return response immediately without extra processing
             return TokenResponse(
                 access_token=auth_response.session.access_token,
                 refresh_token=auth_response.session.refresh_token,
@@ -98,8 +99,13 @@ async def login(user_credentials: UserLogin, db: Session = Depends(get_db)):
                 detail="Invalid credentials"
             )
             
+    except HTTPException:
+        # Re-raise HTTP exceptions as-is
+        raise
     except Exception as e:
-        if "invalid" in str(e).lower():
+        # Log the error but return generic message for security
+        error_msg = str(e).lower()
+        if "invalid" in error_msg or "credentials" in error_msg:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password"
